@@ -1,0 +1,17 @@
+Subject: Consolidated Bank Summary with Transaction IDs - Demo Link & Quick Call
+
+Hi Devendra Ji,
+
+Thank you for sharing the sample bank alert email.
+
+As shown in the HDFC alert, the bank's notification email itself does not include a Transaction ID or UTR. However, we can achieve your requirement by using your bank statement CSV/Excel files (or auto-emailed daily statements), which always contain the official Transaction ID / Reference Number, and automatically matching them with your email alerts.
+
+To help you visualize how this works, I have put together a quick demo dashboard here:
+https://jazzy-starburst-9b6d15.netlify.app
+
+(You can click "Load Demo Data" at the top to see sample HDFC & ICICI transactions along with the reconciled Rs. 70,000 email alert, or upload a sample bank CSV to test it.)
+
+Please take a look and let me know if this matches what you have in mind. Also, could you please share your phone number and a convenient time so we can have a quick call to understand your exact workflow and bank accounts better?
+
+Thanks & Regards,
+Gurpreet Singh

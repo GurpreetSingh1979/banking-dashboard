@@ -1,0 +1,26 @@
+Hi Gurpreet Ji,
+
+ 
+
+As discussed during our recent telephonic conversation, I have one query regarding the bank summary.
+
+ 
+
+Currently, we do not receive transaction IDs in the registered email IDs for all our bank accounts. In such a scenario, is it possible to generate a consolidated bank summary containing the transaction details and corresponding transaction IDs?
+
+ 
+
+Request you to kindly check and confirm whether this functionality can be made available.
+
+ 
+
+Please find the attached email for your reference.
+
+ 
+
+Thanks & Regards,
+
+Devendra Jajoria
+
+
+agy --conversation=d8cd6618-9711-4b08-a402-c06550380e31

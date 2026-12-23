@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+*.pyo
+.env
+backend/banking.db
+backend/__pycache__/

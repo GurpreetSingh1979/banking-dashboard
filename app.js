@@ -1,0 +1,599 @@
+// Consolidated Bank & Payment Dashboard (FastAPI + SQLite Edition)
+
+const API_BASE = ""; // Same origin when served by FastAPI
+
+const state = {
+  token: localStorage.getItem("bank_dash_token") || "",
+  user: JSON.parse(localStorage.getItem("bank_dash_user") || "null"),
+  transactions: [],
+  paymentRequests: [],
+  activeTab: "SUMMARY",
+  filters: {
+    search: "",
+    bank: "ALL",
+    type: "ALL",
+  },
+};
+
+const SAMPLE_EMAIL_ALERT = `Dear Customer,
+
+Thank you for banking with HDFC Bank.
+
+Rs. 70000 has been deducted from your Account No. ending in XX7790 for a Transfer to payee Seer via HDFC Bank Online Banking.
+
+Not you?Call 18002586161/SMS 'BLOCK OB' to 7308080808 from your registered mobile number.
+
+Warm Regards,
+HDFC Bank`;
+
+const el = {
+  userBadge: document.getElementById("userBadge"),
+  btnLogout: document.getElementById("btnLogout"),
+  btnLoadDemo: document.getElementById("btnLoadDemo"),
+  csvFileInput: document.getElementById("csvFileInput"),
+  btnOpenAlertModal: document.getElementById("btnOpenAlertModal"),
+  btnCloseAlertModal: document.getElementById("btnCloseAlertModal"),
+  btnExportCsv: document.getElementById("btnExportCsv"),
+  btnClearAll: document.getElementById("btnClearAll"),
+  alertModal: document.getElementById("alertModal"),
+  alertTextInput: document.getElementById("alertTextInput"),
+  btnUseSampleAlert: document.getElementById("btnUseSampleAlert"),
+  btnParseAlert: document.getElementById("btnParseAlert"),
+  loginModal: document.getElementById("loginModal"),
+  loginForm: document.getElementById("loginForm"),
+  loginUsername: document.getElementById("loginUsername"),
+  loginPassword: document.getElementById("loginPassword"),
+  loginError: document.getElementById("loginError"),
+  searchInput: document.getElementById("searchInput"),
+  filterBank: document.getElementById("filterBank"),
+  filterType: document.getElementById("filterType"),
+  kpiTotalTx: document.getElementById("kpiTotalTx"),
+  kpiAccountsCount: document.getElementById("kpiAccountsCount"),
+  kpiTotalCredits: document.getElementById("kpiTotalCredits"),
+  kpiCreditCount: document.getElementById("kpiCreditCount"),
+  kpiTotalDebits: document.getElementById("kpiTotalDebits"),
+  kpiDebitCount: document.getElementById("kpiDebitCount"),
+  kpiNetFlow: document.getElementById("kpiNetFlow"),
+  kpiIdCoverageSub: document.getElementById("kpiIdCoverageSub"),
+  accountsSection: document.getElementById("accountsSection"),
+  accountsGrid: document.getElementById("accountsGrid"),
+  tableCount: document.getElementById("tableCount"),
+  txTableBody: document.getElementById("txTableBody"),
+  tableCard: document.querySelector(".table-card"),
+  tabSummary: document.getElementById("tabSummary"),
+  tabApprovals: document.getElementById("tabApprovals"),
+  badgePendingApprovals: document.getElementById("badgePendingApprovals"),
+  summaryView: document.getElementById("summaryView"),
+  approvalsView: document.getElementById("approvalsView"),
+  roleHelpText: document.getElementById("roleHelpText"),
+  btnExportBulk: document.getElementById("btnExportBulk"),
+  makerFormCard: document.getElementById("makerFormCard"),
+  paymentRequestForm: document.getElementById("paymentRequestForm"),
+  reqPayee: document.getElementById("reqPayee"),
+  reqPayeeAcc: document.getElementById("reqPayeeAcc"),
+  reqIfsc: document.getElementById("reqIfsc"),
+  reqAccount: document.getElementById("reqAccount"),
+  reqAmount: document.getElementById("reqAmount"),
+  reqMode: document.getElementById("reqMode"),
+  reqRemarks: document.getElementById("reqRemarks"),
+  wfPendingVal: document.getElementById("wfPendingVal"),
+  wfReadyPay: document.getElementById("wfReadyPay"),
+  wfPaid: document.getElementById("wfPaid"),
+  wfRejected: document.getElementById("wfRejected"),
+  wfTableCount: document.getElementById("wfTableCount"),
+  wfTableBody: document.getElementById("wfTableBody"),
+};
+
+// ---------- Helpers ----------
+function formatINR(num) {
+  if (num === null || num === undefined || Number.isNaN(num)) return "—";
+  return new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(num);
+}
+
+function escapeHtml(str) {
+  return String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function apiFetch(path, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (state.token) {
+    headers["Authorization"] = `Bearer ${state.token}`;
+  }
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    logoutUser();
+    throw new Error("Session expired. Please sign in again.");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Request failed" }));
+    throw new Error(err.detail || "Request failed");
+  }
+  return res;
+}
+
+// ---------- Auth ----------
+function showLoginModal() {
+  el.loginModal.hidden = false;
+  el.userBadge.hidden = true;
+  el.btnLogout.hidden = true;
+}
+
+function setLoggedIn(userData, token) {
+  state.user = userData;
+  state.token = token;
+  localStorage.setItem("bank_dash_token", token);
+  localStorage.setItem("bank_dash_user", JSON.stringify(userData));
+  el.loginModal.hidden = true;
+  el.userBadge.textContent = `${userData.full_name} (${userData.role})`;
+  el.userBadge.hidden = false;
+  el.btnLogout.hidden = false;
+}
+
+function logoutUser() {
+  state.user = null;
+  state.token = "";
+  localStorage.removeItem("bank_dash_token");
+  localStorage.removeItem("bank_dash_user");
+  state.transactions = [];
+  state.paymentRequests = [];
+  render();
+  showLoginModal();
+}
+
+async function syncAllData() {
+  if (!state.token) return;
+  const [txRes, reqRes] = await Promise.all([
+    apiFetch("/api/transactions"),
+    apiFetch("/api/requests"),
+  ]);
+  state.transactions = await txRes.json();
+  state.paymentRequests = await reqRes.json();
+  render();
+}
+
+// ---------- Rendering ----------
+function getFilteredTransactions() {
+  const { search, bank, type } = state.filters;
+  const q = search.trim().toLowerCase();
+  return state.transactions.filter((tx) => {
+    if (bank !== "ALL" && tx.bank !== bank) return false;
+    if (type !== "ALL" && tx.type !== type) return false;
+    if (q) {
+      const hay = `${tx.narration} ${tx.tx_id} ${tx.bank} ${tx.account} ${tx.date}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+
+function updateFilterDropdowns() {
+  const banks = [...new Set(state.transactions.map((t) => t.bank))].sort();
+  const currentBank = state.filters.bank;
+  el.filterBank.innerHTML = `<option value="ALL">All Banks</option>` +
+    banks.map((b) => `<option value="${escapeHtml(b)}">${escapeHtml(b)}</option>`).join("");
+  el.filterBank.value = banks.includes(currentBank) ? currentBank : "ALL";
+  state.filters.bank = el.filterBank.value;
+}
+
+function renderKPIs(allTx) {
+  const credits = allTx.filter((t) => t.type === "CREDIT");
+  const debits = allTx.filter((t) => t.type === "DEBIT");
+  const totalCredit = credits.reduce((s, t) => s + t.amount, 0);
+  const totalDebit = debits.reduce((s, t) => s + t.amount, 0);
+  const net = totalCredit - totalDebit;
+  const withId = allTx.filter((t) => Boolean(t.tx_id)).length;
+  const uniqueAccounts = new Set(allTx.map((t) => `${t.bank}-${t.account}`)).size;
+
+  el.kpiTotalTx.textContent = String(allTx.length);
+  el.kpiAccountsCount.textContent = `${uniqueAccounts} account${uniqueAccounts === 1 ? "" : "s"}`;
+  el.kpiTotalCredits.textContent = formatINR(totalCredit);
+  el.kpiCreditCount.textContent = `${credits.length} entr${credits.length === 1 ? "y" : "ies"}`;
+  el.kpiTotalDebits.textContent = formatINR(totalDebit);
+  el.kpiDebitCount.textContent = `${debits.length} entr${debits.length === 1 ? "y" : "ies"}`;
+  el.kpiNetFlow.textContent = formatINR(net);
+  el.kpiNetFlow.className = `kpi-value ${net >= 0 ? "text-credit" : "text-debit"}`;
+  el.kpiIdCoverageSub.textContent = `${withId} with Transaction ID`;
+  el.btnExportCsv.disabled = allTx.length === 0;
+}
+
+function renderAccounts(allTx) {
+  if (allTx.length === 0) {
+    el.accountsSection.hidden = true;
+    el.accountsGrid.innerHTML = "";
+    return;
+  }
+
+  const byAccount = new Map();
+  for (const tx of allTx) {
+    const key = `${tx.bank}::${tx.account}`;
+    if (!byAccount.has(key)) {
+      byAccount.set(key, { bank: tx.bank, account: tx.account, credits: 0, debits: 0, count: 0 });
+    }
+    const entry = byAccount.get(key);
+    entry.count++;
+    if (tx.type === "CREDIT") entry.credits += tx.amount;
+    else entry.debits += tx.amount;
+  }
+
+  el.accountsSection.hidden = false;
+  el.accountsGrid.innerHTML = [...byAccount.values()]
+    .map((acc) => {
+      const isActive = state.filters.bank === acc.bank;
+      return `
+        <div class="account-card ${isActive ? "active" : ""}" data-bank="${escapeHtml(acc.bank)}">
+          <div class="account-card-top">
+            <span class="account-bank">${escapeHtml(acc.bank)}</span>
+            <span class="account-no">${escapeHtml(acc.account)}</span>
+          </div>
+          <div class="account-stats">
+            <span class="text-credit">+${formatINR(acc.credits)}</span>
+            <span class="text-debit">-${formatINR(acc.debits)}</span>
+            <span>${acc.count} txns</span>
+          </div>
+        </div>`;
+    })
+    .join("");
+
+  el.accountsGrid.querySelectorAll(".account-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const b = card.dataset.bank;
+      state.filters.bank = state.filters.bank === b ? "ALL" : b;
+      el.filterBank.value = state.filters.bank;
+      render();
+    });
+  });
+}
+
+function renderTable(filtered) {
+  el.tableCount.textContent = `Showing ${filtered.length} of ${state.transactions.length} transactions`;
+
+  if (filtered.length === 0) {
+    el.txTableBody.innerHTML = `
+      <tr class="empty-row">
+        <td colspan="7">
+          <div class="empty-state">
+            <p><strong>No matching transactions.</strong></p>
+            <p>Click <strong>Load Demo Data</strong>, upload bank CSV files, or adjust your filters.</p>
+          </div>
+        </td>
+      </tr>`;
+    return;
+  }
+
+  el.txTableBody.innerHTML = filtered
+    .map((tx) => {
+      const typeBadge =
+        tx.type === "CREDIT"
+          ? `<span class="badge badge-credit">CREDIT</span>`
+          : `<span class="badge badge-debit">DEBIT</span>`;
+
+      const txIdCell = tx.tx_id
+        ? `<span class="tx-id-cell">${escapeHtml(tx.tx_id)}</span>`
+        : `<span class="tx-id-pending">Pending CSV</span>`;
+
+      let statusBadge = `<span class="badge badge-csv">CSV</span>`;
+      if (tx.email_matched) {
+        statusBadge = `<span class="badge badge-matched">Email + CSV</span>`;
+      } else if (!tx.tx_id) {
+        statusBadge = `<span class="badge badge-pending">Email Only</span>`;
+      }
+
+      return `
+        <tr>
+          <td>${escapeHtml(tx.date)}</td>
+          <td>
+            <strong>${escapeHtml(tx.bank)}</strong><br/>
+            <span class="account-no">${escapeHtml(tx.account)}</span>
+          </td>
+          <td class="narration-main">${escapeHtml(tx.narration)}</td>
+          <td>${typeBadge}</td>
+          <td class="num ${tx.type === "CREDIT" ? "text-credit" : "text-debit"}">
+            ${tx.type === "CREDIT" ? "+" : "-"}${formatINR(tx.amount)}
+          </td>
+          <td>${txIdCell}</td>
+          <td>${statusBadge}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+const ROLE_DESCRIPTIONS = {
+  MAKER: "Person 1 (Request Maker): Create and submit new payment requests.",
+  VALIDATOR: "Person 2 (Validator): Review pending requests and Approve or Reject them.",
+  PAYER: "Person 3 (Payment Maker): Download Bank Bulk File for NetBanking & record UTRs.",
+};
+
+function renderWorkflow() {
+  const role = state.user?.role || "";
+  const reqs = state.paymentRequests;
+  const pendingVal = reqs.filter((r) => r.status === "PENDING_VALIDATION").length;
+  const readyPay = reqs.filter((r) => r.status === "VALIDATED").length;
+  const paid = reqs.filter((r) => r.status === "PAID").length;
+  const rejected = reqs.filter((r) => r.status === "REJECTED").length;
+
+  el.wfPendingVal.textContent = String(pendingVal);
+  el.wfReadyPay.textContent = String(readyPay);
+  el.wfPaid.textContent = String(paid);
+  el.wfRejected.textContent = String(rejected);
+
+  const actionNeeded = pendingVal + readyPay;
+  el.badgePendingApprovals.textContent = String(actionNeeded);
+  el.badgePendingApprovals.hidden = actionNeeded === 0;
+
+  el.roleHelpText.textContent = ROLE_DESCRIPTIONS[role] || "Sign in to act on payment requests.";
+  el.makerFormCard.hidden = role !== "MAKER";
+  el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR") || readyPay === 0;
+  el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
+
+  if (reqs.length === 0) {
+    el.wfTableBody.innerHTML = `
+      <tr class="empty-row">
+        <td colspan="8">
+          <div class="empty-state">
+            <p><strong>No payment requests yet.</strong></p>
+            <p>Sign in as <strong>maker1</strong> to submit a request or click <strong>Load Demo Data</strong>.</p>
+          </div>
+        </td>
+      </tr>`;
+    return;
+  }
+
+  el.wfTableBody.innerHTML = reqs
+    .map((r) => {
+      let statusBadge = `<span class="badge badge-pending">Pending Validation</span>`;
+      if (r.status === "VALIDATED") statusBadge = `<span class="badge badge-info">Validated (Ready to Pay)</span>`;
+      else if (r.status === "PAID") statusBadge = `<span class="badge badge-matched">Paid</span>`;
+      else if (r.status === "REJECTED") statusBadge = `<span class="badge badge-debit">Rejected</span>`;
+
+      let actionHtml = `<span style="color:var(--text-muted);font-size:0.8rem;">—</span>`;
+      if (role === "VALIDATOR" && r.status === "PENDING_VALIDATION") {
+        actionHtml = `
+          <div class="action-group">
+            <button type="button" class="btn btn-success btn-sm" data-wf-action="APPROVE" data-id="${escapeHtml(r.req_id)}">Approve</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-wf-action="REJECT" data-id="${escapeHtml(r.req_id)}">Reject</button>
+          </div>`;
+      } else if (role === "PAYER" && r.status === "VALIDATED") {
+        actionHtml = `
+          <button type="button" class="btn btn-primary btn-sm" data-wf-action="PAY" data-id="${escapeHtml(r.req_id)}">Mark Paid &amp; Add UTR</button>`;
+      }
+
+      const accInfo = r.payee_account ? ` • Acc: ${escapeHtml(r.payee_account)} ${escapeHtml(r.ifsc || "")}` : "";
+      return `
+        <tr>
+          <td><strong>${escapeHtml(r.req_id)}</strong></td>
+          <td>${escapeHtml(r.date)}</td>
+          <td class="narration-main">
+            <strong>${escapeHtml(r.payee)}</strong><br/>
+            <span style="color:var(--text-muted);font-size:0.8rem;">${escapeHtml(r.mode)} &bull; ${escapeHtml(r.remarks)}${accInfo}</span>
+          </td>
+          <td>${escapeHtml(r.from_account)}</td>
+          <td class="num text-debit">${formatINR(r.amount)}</td>
+          <td>${statusBadge}</td>
+          <td>${r.tx_id ? `<span class="tx-id-cell">${escapeHtml(r.tx_id)}</span>` : `<span class="tx-id-pending">Pending</span>`}</td>
+          <td>${actionHtml}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function render() {
+  updateFilterDropdowns();
+  const filtered = getFilteredTransactions();
+  renderKPIs(state.transactions);
+  renderAccounts(state.transactions);
+  renderTable(filtered);
+  renderWorkflow();
+}
+
+// ---------- Actions ----------
+async function handleFiles(fileList) {
+  const formData = new FormData();
+  for (const f of fileList) formData.append("files", f);
+  await apiFetch("/api/transactions/upload-csv", { method: "POST", body: formData });
+  await syncAllData();
+}
+
+function exportConsolidatedCSV() {
+  const rows = getFilteredTransactions();
+  if (!rows.length) return;
+  const headers = ["Date", "Bank", "Account", "Narration", "Type", "Amount (INR)", "Transaction ID / UTR", "Status"];
+  const csvLines = [headers.join(",")];
+
+  for (const tx of rows) {
+    const status = tx.email_matched ? "Email + CSV" : tx.tx_id ? "CSV" : "Email Only";
+    const vals = [
+      tx.date,
+      tx.bank,
+      tx.account,
+      tx.narration,
+      tx.type,
+      tx.amount.toFixed(2),
+      tx.tx_id || "PENDING",
+      status,
+    ].map((v) => `"${String(v).replace(/"/g, '""')}"`);
+    csvLines.push(vals.join(","));
+  }
+
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `consolidated_bank_summary_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ---------- Event Listeners ----------
+document.querySelectorAll("[data-quick-user]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    el.loginUsername.value = btn.dataset.quickUser;
+    el.loginPassword.value = btn.dataset.quickPass;
+  });
+});
+
+el.loginForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  el.loginError.hidden = true;
+  try {
+    const res = await fetch(`${API_BASE}/api/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: el.loginUsername.value.trim(),
+        password: el.loginPassword.value,
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({ detail: "Login failed" }));
+      throw new Error(err.detail || "Login failed");
+    }
+    const data = await res.json();
+    setLoggedIn({ username: data.username, full_name: data.full_name, role: data.role }, data.token);
+    await syncAllData();
+  } catch (err) {
+    el.loginError.textContent = err.message;
+    el.loginError.hidden = false;
+  }
+});
+
+el.btnLogout.addEventListener("click", logoutUser);
+
+el.btnLoadDemo.addEventListener("click", async () => {
+  await apiFetch("/api/transactions/load-demo", { method: "POST" });
+  await syncAllData();
+});
+
+el.csvFileInput.addEventListener("change", async (e) => {
+  if (e.target.files?.length) await handleFiles(e.target.files);
+  e.target.value = "";
+});
+
+el.btnClearAll.addEventListener("click", async () => {
+  await apiFetch("/api/transactions/clear", { method: "DELETE" });
+  await syncAllData();
+});
+
+el.btnExportCsv.addEventListener("click", exportConsolidatedCSV);
+
+el.btnExportBulk.addEventListener("click", async () => {
+  const res = await apiFetch("/api/requests/export-bulk");
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `bank_bulk_payments_${new Date().toISOString().slice(0, 10)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+el.searchInput.addEventListener("input", (e) => { state.filters.search = e.target.value; render(); });
+el.filterBank.addEventListener("change", (e) => { state.filters.bank = e.target.value; render(); });
+el.filterType.addEventListener("change", (e) => { state.filters.type = e.target.value; render(); });
+
+el.btnOpenAlertModal.addEventListener("click", () => { el.alertModal.hidden = false; });
+el.btnCloseAlertModal.addEventListener("click", () => { el.alertModal.hidden = true; });
+el.alertModal.addEventListener("click", (e) => {
+  if (e.target === el.alertModal) el.alertModal.hidden = true;
+});
+el.btnUseSampleAlert.addEventListener("click", () => {
+  el.alertTextInput.value = SAMPLE_EMAIL_ALERT;
+});
+el.btnParseAlert.addEventListener("click", async () => {
+  const txt = el.alertTextInput.value.trim();
+  if (!txt) return;
+  await apiFetch("/api/transactions/email-alert", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text: txt }),
+  });
+  el.alertTextInput.value = "";
+  el.alertModal.hidden = true;
+  await syncAllData();
+});
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  el.tabSummary.classList.toggle("active", tab === "SUMMARY");
+  el.tabApprovals.classList.toggle("active", tab === "APPROVALS");
+  el.summaryView.hidden = tab !== "SUMMARY";
+  el.approvalsView.hidden = tab !== "APPROVALS";
+}
+el.tabSummary.addEventListener("click", () => switchTab("SUMMARY"));
+el.tabApprovals.addEventListener("click", () => switchTab("APPROVALS"));
+
+el.paymentRequestForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  await apiFetch("/api/requests", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      payee: el.reqPayee.value.trim(),
+      payee_account: el.reqPayeeAcc.value.trim(),
+      ifsc: el.reqIfsc.value.trim(),
+      from_account: el.reqAccount.value,
+      amount: parseFloat(el.reqAmount.value),
+      mode: el.reqMode.value,
+      remarks: el.reqRemarks.value.trim(),
+    }),
+  });
+  el.paymentRequestForm.reset();
+  await syncAllData();
+});
+
+el.wfTableBody.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-wf-action]");
+  if (!btn) return;
+  const action = btn.dataset.wfAction;
+  const reqId = btn.dataset.id;
+
+  if (action === "APPROVE" || action === "REJECT") {
+    await apiFetch(`/api/requests/${encodeURIComponent(reqId)}/validate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ decision: action }),
+    });
+  } else if (action === "PAY") {
+    const defaultUtr = `UTR${Date.now().toString().slice(-8)}`;
+    const utr = window.prompt(`Enter Bank Transaction ID / UTR for ${reqId}:`, defaultUtr);
+    if (!utr || !utr.trim()) return;
+    await apiFetch(`/api/requests/${encodeURIComponent(reqId)}/pay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ tx_id: utr.trim() }),
+    });
+  }
+  await syncAllData();
+});
+
+["dragenter", "dragover"].forEach((evt) => {
+  el.tableCard.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.tableCard.classList.add("drag-over");
+  });
+});
+["dragleave", "drop"].forEach((evt) => {
+  el.tableCard.addEventListener(evt, (e) => {
+    e.preventDefault();
+    el.tableCard.classList.remove("drag-over");
+  });
+});
+el.tableCard.addEventListener("drop", async (e) => {
+  if (e.dataTransfer?.files?.length) await handleFiles(e.dataTransfer.files);
+});
+
+// Boot
+if (state.token && state.user) {
+  setLoggedIn(state.user, state.token);
+  syncAllData().catch(() => showLoginModal());
+} else {
+  showLoginModal();
+}

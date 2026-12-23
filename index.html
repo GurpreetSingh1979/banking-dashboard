@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Consolidated Bank Summary Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">₹</div>
+        <div>
+          <h1>Consolidated Bank &amp; Payment Dashboard</h1>
+          <p class="subtitle">Multi-Bank Summary, Transaction IDs &amp; 3-Step Payment Approval</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="userBadge" class="user-badge" hidden></span>
+        <button id="btnLogout" class="btn btn-ghost" type="button" hidden>Logout</button>
+        <button id="btnLoadDemo" class="btn btn-secondary" type="button">
+          Load Demo Data
+        </button>
+        <label class="btn btn-primary file-btn">
+          <span>+ Upload Bank CSV(s)</span>
+          <input id="csvFileInput" type="file" accept=".csv,text/csv" multiple hidden />
+        </label>
+        <button id="btnOpenAlertModal" class="btn btn-outline" type="button">
+          + Paste Email Alert
+        </button>
+        <button id="btnExportCsv" class="btn btn-success" type="button" disabled>
+          Export Consolidated CSV
+        </button>
+      </div>
+    </header>
+
+    <!-- View Tabs -->
+    <nav class="view-tabs" aria-label="Dashboard Sections">
+      <button id="tabSummary" class="tab-btn active" type="button">
+        1. Bank Summary &amp; Transaction IDs
+      </button>
+      <button id="tabApprovals" class="tab-btn" type="button">
+        2. Payment Approvals (Maker &rarr; Validator &rarr; Payer)
+        <span id="badgePendingApprovals" class="tab-badge" hidden>0</span>
+      </button>
+    </nav>
+
+    <div id="summaryView">
+    <!-- How it works / Reconciliation Info Banner -->
+    <section class="info-banner" id="infoBanner">
+      <div class="info-banner-content">
+        <p>
+          Upload bank statement <strong>CSVs</strong> to view all transactions with their official
+          <strong>Transaction IDs</strong> — and automatically match any email alerts that don't include an ID.
+        </p>
+      </div>
+      <button id="btnClearAll" class="btn btn-ghost" type="button">Clear Data</button>
+    </section>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid" aria-label="Summary Metrics">
+      <div class="kpi-card">
+        <span class="kpi-label">Transactions</span>
+        <strong class="kpi-value" id="kpiTotalTx">0</strong>
+        <span class="kpi-sub" id="kpiIdCoverageSub">0 with Transaction ID</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Credits</span>
+        <strong class="kpi-value text-credit" id="kpiTotalCredits">₹0.00</strong>
+        <span class="kpi-sub" id="kpiCreditCount">0 entries</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Total Debits</span>
+        <strong class="kpi-value text-debit" id="kpiTotalDebits">₹0.00</strong>
+        <span class="kpi-sub" id="kpiDebitCount">0 entries</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Net Flow</span>
+        <strong class="kpi-value" id="kpiNetFlow">₹0.00</strong>
+        <span class="kpi-sub" id="kpiAccountsCount">0 accounts</span>
+      </div>
+    </section>
+
+    <!-- Account-wise Summary Cards -->
+    <section class="section-block" id="accountsSection" hidden>
+      <div class="section-header">
+        <h2>Account-Wise Summary</h2>
+        <span class="section-hint">Click an account card to filter transactions</span>
+      </div>
+      <div class="accounts-grid" id="accountsGrid"></div>
+    </section>
+
+    <!-- Filters & Search -->
+    <section class="filters-bar">
+      <div class="filter-group filter-search">
+        <label for="searchInput">Search</label>
+        <input id="searchInput" type="search" placeholder="Search payee, details, or Transaction ID..." />
+      </div>
+      <div class="filter-group">
+        <label for="filterBank">Bank</label>
+        <select id="filterBank">
+          <option value="ALL">All Banks</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label for="filterType">Type</label>
+        <select id="filterType">
+          <option value="ALL">All Types</option>
+          <option value="CREDIT">Credit</option>
+          <option value="DEBIT">Debit</option>
+        </select>
+      </div>
+    </section>
+
+    <!-- Dropzone + Transactions Table -->
+    <section class="table-card">
+      <div class="table-header">
+        <div>
+          <h2>Consolidated Transactions</h2>
+          <p class="table-count" id="tableCount">Showing 0 transactions</p>
+        </div>
+        <div id="dropZoneMini" class="drop-pill">
+          Drag &amp; drop bank CSV files anywhere here
+        </div>
+      </div>
+
+      <div class="table-wrapper" id="tableWrapper">
+        <table id="txTable">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Bank &amp; Account</th>
+              <th>Details / Payee</th>
+              <th>Type</th>
+              <th class="num">Amount (₹)</th>
+              <th>Transaction ID</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="txTableBody">
+            <tr class="empty-row">
+              <td colspan="7">
+                <div class="empty-state">
+                  <p><strong>No transactions loaded yet.</strong></p>
+                  <p>Click <strong>Load Demo Data</strong> to preview with sample HDFC + ICICI statements and your email alert, or upload your own bank CSV files.</p>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    </div><!-- /#summaryView -->
+
+    <!-- Payment Approvals View (3-Person Workflow) -->
+    <div id="approvalsView" hidden>
+      <section class="role-bar">
+        <div class="role-bar-text">
+          <strong>Logged-in Role:</strong>
+          <span id="roleHelpText">Create a new payment request as Request Maker.</span>
+        </div>
+        <div class="role-pills" id="roleActions">
+          <button id="btnExportBulk" class="btn btn-success" type="button" hidden>
+            Download Bank Bulk File (Validated)
+          </button>
+        </div>
+      </section>
+
+      <!-- Workflow KPIs -->
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <span class="kpi-label">Pending Validation</span>
+          <strong class="kpi-value" id="wfPendingVal">0</strong>
+          <span class="kpi-sub">Waiting for Person 2</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Ready for Payment</span>
+          <strong class="kpi-value text-credit" id="wfReadyPay">0</strong>
+          <span class="kpi-sub">Waiting for Person 3</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Paid / Completed</span>
+          <strong class="kpi-value" id="wfPaid">0</strong>
+          <span class="kpi-sub">With Transaction ID</span>
+        </div>
+        <div class="kpi-card">
+          <span class="kpi-label">Rejected</span>
+          <strong class="kpi-value text-debit" id="wfRejected">0</strong>
+          <span class="kpi-sub">Declined requests</span>
+        </div>
+      </section>
+
+      <!-- Request Maker Form (shown for Maker role) -->
+      <section class="form-card" id="makerFormCard">
+        <h2>New Payment Request (Person 1: Request Maker)</h2>
+        <form id="paymentRequestForm" class="maker-form">
+          <div class="filter-group">
+            <label for="reqPayee">Payee / Vendor Name</label>
+            <input id="reqPayee" type="text" placeholder="e.g. Seer Enterprises" required />
+          </div>
+          <div class="filter-group">
+            <label for="reqPayeeAcc">Payee Acc / UPI</label>
+            <input id="reqPayeeAcc" type="text" placeholder="e.g. 502000112233" />
+          </div>
+          <div class="filter-group">
+            <label for="reqIfsc">IFSC</label>
+            <input id="reqIfsc" type="text" placeholder="e.g. HDFC0001234" />
+          </div>
+          <div class="filter-group">
+            <label for="reqAccount">From Bank Account</label>
+            <select id="reqAccount">
+              <option value="HDFC Bank (XX7790)">HDFC Bank (XX7790)</option>
+              <option value="ICICI Bank (XX4412)">ICICI Bank (XX4412)</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="reqAmount">Amount (₹)</label>
+            <input id="reqAmount" type="number" min="1" step="0.01" placeholder="e.g. 25000" required />
+          </div>
+          <div class="filter-group">
+            <label for="reqMode">Mode</label>
+            <select id="reqMode">
+              <option value="NEFT">NEFT</option>
+              <option value="IMPS">IMPS</option>
+              <option value="RTGS">RTGS</option>
+              <option value="UPI">UPI</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label for="reqRemarks">Purpose / Remarks</label>
+            <input id="reqRemarks" type="text" placeholder="e.g. Invoice #108" required />
+          </div>
+          <div class="form-submit">
+            <button type="submit" class="btn btn-primary">Submit Request</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- Payment Requests Queue -->
+      <section class="table-card">
+        <div class="table-header">
+          <div>
+            <h2>Payment Approval Queue</h2>
+            <p class="table-count" id="wfTableCount">0 payment requests</p>
+          </div>
+        </div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Req ID</th>
+                <th>Date</th>
+                <th>Payee &amp; Remarks</th>
+                <th>From Account</th>
+                <th class="num">Amount (₹)</th>
+                <th>Stage / Status</th>
+                <th>Transaction ID</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="wfTableBody"></tbody>
+          </table>
+        </div>
+      </section>
+    </div><!-- /#approvalsView -->
+  </div>
+
+  <!-- Login Modal -->
+  <div id="loginModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="loginModalTitle">
+      <div class="modal-header">
+        <h3 id="loginModalTitle">Sign In to Banking Dashboard</h3>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Sign in as <strong>Person 1 (Maker)</strong>, <strong>Person 2 (Validator)</strong>, or <strong>Person 3 (Payment Maker)</strong>.
+        </p>
+        <form id="loginForm" class="login-form">
+          <div class="filter-group">
+            <label for="loginUsername">Username</label>
+            <input id="loginUsername" type="text" required placeholder="maker1 / validator1 / payer1" />
+          </div>
+          <div class="filter-group">
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" type="password" required placeholder="Enter password" />
+          </div>
+          <p id="loginError" class="text-debit" style="font-size:0.82rem;margin:0;" hidden></p>
+          <div class="quick-login-row">
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-user="maker1" data-quick-pass="maker123">Fill Maker (maker1)</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-user="validator1" data-quick-pass="valid123">Fill Validator (validator1)</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-quick-user="payer1" data-quick-pass="payer123">Fill Payer (payer1)</button>
+          </div>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-primary">Sign In</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Email Alert Modal -->
+  <div id="alertModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="alertModalTitle">
+      <div class="modal-header">
+        <h3 id="alertModalTitle">Add Bank Email Alert</h3>
+        <button id="btnCloseAlertModal" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Paste a bank alert email body below. If a matching transaction exists in an uploaded CSV, its official Transaction ID will be linked automatically.
+        </p>
+        <textarea id="alertTextInput" rows="7" placeholder="Paste bank email alert text here..."></textarea>
+        <div class="modal-actions">
+          <button id="btnUseSampleAlert" class="btn btn-secondary" type="button">
+            Use Sample (email alert.txt)
+          </button>
+          <button id="btnParseAlert" class="btn btn-primary" type="button">
+            Add &amp; Reconcile Alert
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
