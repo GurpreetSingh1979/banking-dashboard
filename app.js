@@ -32,10 +32,25 @@ const el = {
   btnLoadDemo: document.getElementById("btnLoadDemo"),
   csvFileInput: document.getElementById("csvFileInput"),
   btnOpenAlertModal: document.getElementById("btnOpenAlertModal"),
+  btnOpenSyncModal: document.getElementById("btnOpenSyncModal"),
   btnCloseAlertModal: document.getElementById("btnCloseAlertModal"),
   btnExportCsv: document.getElementById("btnExportCsv"),
   btnClearAll: document.getElementById("btnClearAll"),
   alertModal: document.getElementById("alertModal"),
+  syncModal: document.getElementById("syncModal"),
+  btnCloseSyncModal: document.getElementById("btnCloseSyncModal"),
+  syncConfigForm: document.getElementById("syncConfigForm"),
+  imapHost: document.getElementById("imapHost"),
+  imapPort: document.getElementById("imapPort"),
+  imapUser: document.getElementById("imapUser"),
+  imapPassword: document.getElementById("imapPassword"),
+  syncStatusMsg: document.getElementById("syncStatusMsg"),
+  btnRunEmailSync: document.getElementById("btnRunEmailSync"),
+  upiModal: document.getElementById("upiModal"),
+  btnCloseUpiModal: document.getElementById("btnCloseUpiModal"),
+  upiSummaryText: document.getElementById("upiSummaryText"),
+  upiQrImg: document.getElementById("upiQrImg"),
+  upiDeepLink: document.getElementById("upiDeepLink"),
   alertTextInput: document.getElementById("alertTextInput"),
   btnUseSampleAlert: document.getElementById("btnUseSampleAlert"),
   btnParseAlert: document.getElementById("btnParseAlert"),
@@ -362,8 +377,15 @@ function renderWorkflow() {
             <button type="button" class="btn btn-secondary btn-sm" data-wf-action="REJECT" data-id="${escapeHtml(r.req_id)}">Reject</button>
           </div>`;
       } else if (role === "PAYER" && r.status === "VALIDATED") {
+        const canUpi = r.mode === "UPI" || (r.payee_account && r.payee_account.includes("@"));
+        const upiBtn = canUpi
+          ? `<button type="button" class="btn btn-outline btn-sm" data-wf-action="UPI_QR" data-id="${escapeHtml(r.req_id)}">UPI QR</button>`
+          : "";
         actionHtml = `
-          <button type="button" class="btn btn-primary btn-sm" data-wf-action="PAY" data-id="${escapeHtml(r.req_id)}">Mark Paid &amp; Add UTR</button>`;
+          <div class="action-group">
+            ${upiBtn}
+            <button type="button" class="btn btn-primary btn-sm" data-wf-action="PAY" data-id="${escapeHtml(r.req_id)}">Mark Paid &amp; Add UTR</button>
+          </div>`;
       }
 
       const accInfo = r.payee_account ? ` • Acc: ${escapeHtml(r.payee_account)} ${escapeHtml(r.ifsc || "")}` : "";
@@ -504,6 +526,64 @@ el.btnCloseAlertModal.addEventListener("click", () => { el.alertModal.hidden = t
 el.alertModal.addEventListener("click", (e) => {
   if (e.target === el.alertModal) el.alertModal.hidden = true;
 });
+
+el.btnOpenSyncModal.addEventListener("click", async () => {
+  el.syncModal.hidden = false;
+  try {
+    const res = await apiFetch("/api/email-sync/config");
+    const cfg = await res.json();
+    el.imapHost.value = cfg.imap_host || "imap.gmail.com";
+    el.imapPort.value = cfg.imap_port || 993;
+    el.imapUser.value = cfg.imap_user || "";
+    el.imapPassword.value = "";
+    el.syncStatusMsg.textContent = cfg.last_sync_at
+      ? `Last synced: ${cfg.last_sync_at}`
+      : cfg.has_password ? "Saved settings ready." : "Enter IMAP details & App Password to enable.";
+  } catch (err) {
+    el.syncStatusMsg.textContent = err.message;
+  }
+});
+el.btnCloseSyncModal.addEventListener("click", () => { el.syncModal.hidden = true; });
+el.syncModal.addEventListener("click", (e) => {
+  if (e.target === el.syncModal) el.syncModal.hidden = true;
+});
+
+el.syncConfigForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  el.syncStatusMsg.textContent = "Saving...";
+  try {
+    await apiFetch("/api/email-sync/config", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        imap_host: el.imapHost.value.trim(),
+        imap_port: parseInt(el.imapPort.value, 10) || 993,
+        imap_user: el.imapUser.value.trim(),
+        imap_password: el.imapPassword.value,
+      }),
+    });
+    el.syncStatusMsg.textContent = "Settings saved.";
+  } catch (err) {
+    el.syncStatusMsg.textContent = err.message;
+  }
+});
+
+el.btnRunEmailSync.addEventListener("click", async () => {
+  el.syncStatusMsg.textContent = "Checking inbox for bank CSVs & alerts...";
+  try {
+    const res = await apiFetch("/api/email-sync/run", { method: "POST" });
+    const data = await res.json();
+    el.syncStatusMsg.textContent = `Checked ${data.emails_checked} emails: imported ${data.csv_imported} CSV rows, ${data.alerts_imported} alerts.`;
+    await syncAllData();
+  } catch (err) {
+    el.syncStatusMsg.textContent = err.message;
+  }
+});
+
+el.btnCloseUpiModal.addEventListener("click", () => { el.upiModal.hidden = true; });
+el.upiModal.addEventListener("click", (e) => {
+  if (e.target === el.upiModal) el.upiModal.hidden = true;
+});
 el.btnUseSampleAlert.addEventListener("click", () => {
   el.alertTextInput.value = SAMPLE_EMAIL_ALERT;
 });
@@ -561,6 +641,16 @@ el.wfTableBody.addEventListener("click", async (e) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ decision: action }),
     });
+  } else if (action === "UPI_QR") {
+    const req = state.paymentRequests.find((r) => r.req_id === reqId);
+    if (!req) return;
+    const upiId = req.payee_account || "";
+    const upiUrl = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(req.payee)}&am=${req.amount.toFixed(2)}&cu=INR&tn=${encodeURIComponent(req.remarks || req.req_id)}`;
+    el.upiSummaryText.textContent = `Pay ${formatINR(req.amount)} to ${req.payee} (${upiId || "No UPI ID"})`;
+    el.upiQrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(upiUrl)}`;
+    el.upiDeepLink.href = upiUrl;
+    el.upiModal.hidden = false;
+    return;
   } else if (action === "PAY") {
     const defaultUtr = `UTR${Date.now().toString().slice(-8)}`;
     const utr = window.prompt(`Enter Bank Transaction ID / UTR for ${reqId}:`, defaultUtr);

@@ -1,8 +1,12 @@
 import csv
+import email as email_lib
+import imaplib
 import io
+import os
 import re
 import time
 from datetime import datetime
+from email.header import decode_header
 from pathlib import Path
 from typing import Optional
 
@@ -241,6 +245,189 @@ def reconcile_alerts_in_db(conn) -> None:
                    VALUES (?, ?, ?, ?, ?, ?, ?, '', NULL, 'EMAIL', 0)""",
                 (alert["id"], alert["date"], alert["bank"], alert["account"], alert["narration"], alert["type"], alert["amount"]),
             )
+
+    # Also auto-mark VALIDATED payment requests as PAID if a matching CSV DEBIT row with tx_id exists
+    validated_reqs = conn.execute("SELECT * FROM payment_requests WHERE status = 'VALIDATED'").fetchall()
+    for req in validated_reqs:
+        req_acc4 = normalize_last4(req["from_account"])
+        for row in csv_rows:
+            if not row["tx_id"] or row["type"] != "DEBIT":
+                continue
+            if normalize_last4(row["account"]) != req_acc4:
+                continue
+            if abs(row["amount"] - req["amount"]) >= 0.01:
+                continue
+            if req["payee"].lower() in row["narration"].lower():
+                conn.execute(
+                    "UPDATE payment_requests SET status = 'PAID', tx_id = ?, paid_by = 'AUTO_CSV' WHERE req_id = ?",
+                    (row["tx_id"], req["req_id"]),
+                )
+                break
+
+
+# ---------- IMAP Email Auto-Sync ----------
+class EmailSyncConfigPayload(BaseModel):
+    imap_host: str
+    imap_port: int = 993
+    imap_user: str
+    imap_password: str = ""
+    imap_folder: str = "INBOX"
+
+
+def _decode_mime_str(value: str) -> str:
+    parts = decode_header(value or "")
+    out = []
+    for part, enc in parts:
+        if isinstance(part, bytes):
+            out.append(part.decode(enc or "utf-8", errors="replace"))
+        else:
+            out.append(str(part))
+    return "".join(out)
+
+
+def _get_imap_settings(conn) -> dict:
+    row = conn.execute("SELECT * FROM email_sync_config WHERE id = 1").fetchone()
+    cfg = dict(row) if row else {
+        "imap_host": os.environ.get("IMAP_HOST", ""),
+        "imap_port": int(os.environ.get("IMAP_PORT", "993")),
+        "imap_user": os.environ.get("IMAP_USER", ""),
+        "imap_password": os.environ.get("IMAP_PASSWORD", ""),
+        "imap_folder": os.environ.get("IMAP_FOLDER", "INBOX"),
+        "last_sync_at": "",
+    }
+    return cfg
+
+
+@app.get("/api/email-sync/config")
+def get_email_sync_config(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cfg = _get_imap_settings(conn)
+    conn.close()
+    return {
+        "imap_host": cfg["imap_host"],
+        "imap_port": cfg["imap_port"],
+        "imap_user": cfg["imap_user"],
+        "has_password": bool(cfg["imap_password"]),
+        "imap_folder": cfg["imap_folder"],
+        "last_sync_at": cfg["last_sync_at"],
+    }
+
+
+@app.post("/api/email-sync/config")
+def save_email_sync_config(payload: EmailSyncConfigPayload, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    existing = _get_imap_settings(conn)
+    password = payload.imap_password.strip() or existing.get("imap_password", "")
+    conn.execute(
+        """INSERT OR REPLACE INTO email_sync_config
+           (id, imap_host, imap_port, imap_user, imap_password, imap_folder, last_sync_at)
+           VALUES (1, ?, ?, ?, ?, ?, ?)""",
+        (
+            payload.imap_host.strip(),
+            payload.imap_port,
+            payload.imap_user.strip(),
+            password,
+            payload.imap_folder.strip() or "INBOX",
+            existing.get("last_sync_at", ""),
+        ),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+
+@app.post("/api/email-sync/run")
+def run_email_sync(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cfg = _get_imap_settings(conn)
+    if not cfg["imap_host"] or not cfg["imap_user"] or not cfg["imap_password"]:
+        conn.close()
+        raise HTTPException(status_code=400, detail="IMAP host, email, and app password are required")
+
+    csv_imported = 0
+    alerts_imported = 0
+    emails_checked = 0
+
+    try:
+        mail = imaplib.IMAP4_SSL(cfg["imap_host"], int(cfg["imap_port"]))
+        mail.login(cfg["imap_user"], cfg["imap_password"])
+        mail.select(cfg["imap_folder"] or "INBOX")
+
+        status, data = mail.search(None, "ALL")
+        if status == "OK" and data and data[0]:
+            msg_ids = data[0].split()[-25:]  # Check latest 25 messages
+            for mid in msg_ids:
+                emails_checked += 1
+                res_status, msg_data = mail.fetch(mid, "(RFC822)")
+                if res_status != "OK" or not msg_data or not msg_data[0]:
+                    continue
+                msg = email_lib.message_from_bytes(msg_data[0][1])
+
+                for part in msg.walk():
+                    filename = part.get_filename()
+                    if filename:
+                        filename = _decode_mime_str(filename)
+                        if filename.lower().endswith(".csv"):
+                            payload_bytes = part.get_payload(decode=True)
+                            if payload_bytes:
+                                csv_text = payload_bytes.decode("utf-8", errors="replace")
+                                for row in parse_csv_text(csv_text, filename):
+                                    cur = conn.execute(
+                                        """INSERT OR IGNORE INTO transactions
+                                           (id, date, bank, account, narration, type, amount, tx_id, balance, source, email_matched)
+                                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                        (row["id"], row["date"], row["bank"], row["account"], row["narration"], row["type"], row["amount"], row["tx_id"], row["balance"], row["source"], row["email_matched"]),
+                                    )
+                                    if cur.rowcount > 0:
+                                        csv_imported += 1
+
+                # Also check plain-text body for bank alert emails
+                body_text = ""
+                if msg.is_multipart():
+                    for part in msg.walk():
+                        if part.get_content_type() == "text/plain" and not part.get_filename():
+                            raw = part.get_payload(decode=True)
+                            if raw:
+                                body_text += raw.decode("utf-8", errors="replace") + "\n"
+                else:
+                    raw = msg.get_payload(decode=True)
+                    if raw:
+                        body_text = raw.decode("utf-8", errors="replace")
+
+                if body_text and re.search(r"(account\s*no|deducted|credited)", body_text, re.I) and re.search(r"(rs\.?|inr|₹)", body_text, re.I):
+                    parsed_alert = parse_email_alert_text(body_text)
+                    if parsed_alert["amount"] > 0:
+                        existing_alert = conn.execute(
+                            "SELECT id FROM email_alerts WHERE account = ? AND amount = ? AND type = ? AND narration = ?",
+                            (parsed_alert["account"], parsed_alert["amount"], parsed_alert["type"], parsed_alert["narration"]),
+                        ).fetchone()
+                        if not existing_alert:
+                            conn.execute(
+                                """INSERT INTO email_alerts (id, date, bank, account, narration, payee, type, amount, matched_tx_id)
+                                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')""",
+                                (parsed_alert["id"], parsed_alert["date"], parsed_alert["bank"], parsed_alert["account"], parsed_alert["narration"], parsed_alert["payee"], parsed_alert["type"], parsed_alert["amount"]),
+                            )
+                            alerts_imported += 1
+
+        mail.logout()
+    except imaplib.IMAP4.error as exc:
+        conn.close()
+        raise HTTPException(status_code=400, detail=f"IMAP login/sync failed: {exc}")
+    except Exception as exc:
+        conn.close()
+        raise HTTPException(status_code=500, detail=f"Email sync error: {exc}")
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute("UPDATE email_sync_config SET last_sync_at = ? WHERE id = 1", (now_str,))
+    reconcile_alerts_in_db(conn)
+    conn.commit()
+    conn.close()
+    return {
+        "emails_checked": emails_checked,
+        "csv_imported": csv_imported,
+        "alerts_imported": alerts_imported,
+        "last_sync_at": now_str,
+    }
 
 
 # ---------- Transactions Endpoints ----------

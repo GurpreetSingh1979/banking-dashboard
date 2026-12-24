@@ -108,6 +108,18 @@ def init_db() -> None:
         )
     """)
 
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS email_sync_config (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            imap_host TEXT DEFAULT '',
+            imap_port INTEGER DEFAULT 993,
+            imap_user TEXT DEFAULT '',
+            imap_password TEXT DEFAULT '',
+            imap_folder TEXT DEFAULT 'INBOX',
+            last_sync_at TEXT DEFAULT ''
+        )
+    """)
+
     # Seed default 3-person users if empty
     cur.execute("SELECT COUNT(*) FROM users")
     if cur.fetchone()[0] == 0:

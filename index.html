@@ -31,6 +31,9 @@
         <button id="btnOpenAlertModal" class="btn btn-outline" type="button">
           + Paste Email Alert
         </button>
+        <button id="btnOpenSyncModal" class="btn btn-secondary" type="button">
+          Sync Email Inbox
+        </button>
         <button id="btnExportCsv" class="btn btn-success" type="button" disabled>
           Export Consolidated CSV
         </button>
@@ -297,6 +300,64 @@
             <button type="submit" class="btn btn-primary">Sign In</button>
           </div>
         </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Email Inbox Sync Modal -->
+  <div id="syncModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="syncModalTitle">
+      <div class="modal-header">
+        <h3 id="syncModalTitle">Auto-Sync Bank Statements from Email (IMAP)</h3>
+        <button id="btnCloseSyncModal" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-desc">
+          Connect the registered email inbox (Gmail / Yahoo / Zoho) to pull daily bank CSV attachments and alert emails automatically.
+        </p>
+        <form id="syncConfigForm" class="login-form">
+          <div class="filter-group">
+            <label for="imapHost">IMAP Host</label>
+            <input id="imapHost" type="text" placeholder="imap.gmail.com or imap.mail.yahoo.com" required />
+          </div>
+          <div class="filter-group">
+            <label for="imapPort">IMAP Port (SSL)</label>
+            <input id="imapPort" type="number" value="993" required />
+          </div>
+          <div class="filter-group">
+            <label for="imapUser">Email Address</label>
+            <input id="imapUser" type="email" placeholder="statements@company.com" required />
+          </div>
+          <div class="filter-group">
+            <label for="imapPassword">App Password</label>
+            <input id="imapPassword" type="password" placeholder="Leave blank to keep saved password" />
+          </div>
+          <p id="syncStatusMsg" style="font-size:0.82rem;margin:0;color:var(--text-muted);"></p>
+          <div class="modal-actions">
+            <button type="submit" class="btn btn-secondary">Save Settings</button>
+            <button id="btnRunEmailSync" type="button" class="btn btn-primary">Sync Inbox Now</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- UPI QR Modal -->
+  <div id="upiModal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="upiModalTitle">
+      <div class="modal-header">
+        <h3 id="upiModalTitle">Scan &amp; Pay via UPI</h3>
+        <button id="btnCloseUpiModal" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body" style="text-align:center;">
+        <p id="upiSummaryText" class="modal-desc"></p>
+        <img id="upiQrImg" alt="UPI Payment QR Code" style="width:220px;height:220px;border:1px solid var(--border);border-radius:10px;padding:8px;background:#fff;" />
+        <p style="font-size:0.82rem;color:var(--text-muted);margin:10px 0;">
+          Scan with GPay / PhonePe / Paytm / Bank App, then click <strong>Mark Paid &amp; Add UTR</strong>.
+        </p>
+        <div class="modal-actions" style="justify-content:center;">
+          <a id="upiDeepLink" class="btn btn-outline" href="#">Open in UPI App</a>
+        </div>
       </div>
     </div>
   </div>
