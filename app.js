@@ -81,8 +81,11 @@ const el = {
   summaryView: document.getElementById("summaryView"),
   approvalsView: document.getElementById("approvalsView"),
   roleHelpText: document.getElementById("roleHelpText"),
+  btnApproveAll: document.getElementById("btnApproveAll"),
   btnExportBulk: document.getElementById("btnExportBulk"),
   makerFormCard: document.getElementById("makerFormCard"),
+  btnDownloadBulkTemplate: document.getElementById("btnDownloadBulkTemplate"),
+  bulkReqCsvInput: document.getElementById("bulkReqCsvInput"),
   paymentRequestForm: document.getElementById("paymentRequestForm"),
   reqPayee: document.getElementById("reqPayee"),
   reqPayeeAcc: document.getElementById("reqPayeeAcc"),
@@ -346,6 +349,7 @@ function renderWorkflow() {
 
   el.roleHelpText.textContent = ROLE_DESCRIPTIONS[role] || "Sign in to act on payment requests.";
   el.makerFormCard.hidden = role !== "MAKER";
+  el.btnApproveAll.hidden = role !== "VALIDATOR" || pendingVal === 0;
   el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR") || readyPay === 0;
   el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
 
@@ -609,6 +613,36 @@ function switchTab(tab) {
 }
 el.tabSummary.addEventListener("click", () => switchTab("SUMMARY"));
 el.tabApprovals.addEventListener("click", () => switchTab("APPROVALS"));
+
+el.btnDownloadBulkTemplate.addEventListener("click", () => {
+  const sample = [
+    "Payee,Payee_Account,IFSC,From_Account,Amount,Mode,Remarks",
+    "Apex Office Supplies,918273645501,HDFC0001234,HDFC Bank (XX7790),14500,NEFT,Stationery Invoice 108",
+    "Metro Logistics,metro@okicici,,ICICI Bank (XX4412),22000,UPI,Freight Charges",
+  ].join("\n");
+  const blob = new Blob([sample], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "bulk_payment_requests_template.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+el.bulkReqCsvInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file) return;
+  const formData = new FormData();
+  formData.append("file", file);
+  await apiFetch("/api/requests/bulk-upload", { method: "POST", body: formData });
+  await syncAllData();
+});
+
+el.btnApproveAll.addEventListener("click", async () => {
+  await apiFetch("/api/requests/validate-all", { method: "POST" });
+  await syncAllData();
+});
 
 el.paymentRequestForm.addEventListener("submit", async (e) => {
   e.preventDefault();

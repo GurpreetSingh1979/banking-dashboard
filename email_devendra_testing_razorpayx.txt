@@ -1,0 +1,25 @@
+Subject: Live Testing Link - Consolidated Bank Summary & 3-Level Payment Approval Dashboard
+
+Hi Devendra Ji,
+
+Our live testing version of the Consolidated Bank Summary & 3-Level Payment Approval Dashboard is now ready for you to test:
+https://banking-dashboard-production-0061cc3e.up.railway.app/
+
+How to Test (3-Person Login):
+1. Request Maker: maker1 / maker123 (Creates payment requests)
+2. Validator: validator1 / valid123 (Approves or rejects requests)
+3. Payment Maker: payer1 / payer123 (Views approved payments, downloads Bank Bulk CSV / UPI QR, and records UTR)
+
+Quick Steps to Explore:
+- After signing in, click "Load Demo Data" in the top bar to load sample HDFC & ICICI statements, a reconciled Rs. 70,000 email alert with its Transaction ID, and sample approval requests.
+- You can also upload your own bank CSV(s) or use "Sync Email Inbox" to fetch statements automatically from email.
+- Switch to the "2. Payment Approvals" tab and try logging in as maker1 -> validator1 -> payer1 to test the full approval flow.
+
+How Payments Work & Next Step (RazorpayX Option):
+- Right now (Phase 1): Maker and Validator approve inside the dashboard, and only the Payment Maker completes the transfer via NetBanking (using the Bulk CSV download) or UPI QR, after which the bank CSV/email sync updates the official Transaction ID.
+- For Direct 1-Click Payment from Dashboard (Phase 2): If you want the Payment Maker to send money directly from this dashboard without logging into multiple NetBanking portals, we can integrate RazorpayX Payout APIs (first 250 payouts/month are free on a RazorpayX Current Account). For that, we would just need to set up a RazorpayX account in your company's name (standard business KYC, ~2-5 days).
+
+Please test the link and let me know your feedback, and whether you would like to proceed with Phase 1 as-is or also set up RazorpayX for direct payouts.
+
+Thanks & Regards,
+Gurpreet Singh

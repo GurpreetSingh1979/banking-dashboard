@@ -578,6 +578,69 @@ def create_request(payload: PaymentRequestPayload, user: dict = Depends(require_
     return {"req_id": req_id}
 
 
+@app.post("/api/requests/bulk-upload")
+async def bulk_upload_requests(file: UploadFile = File(...), user: dict = Depends(require_role({"MAKER"}))):
+    content = (await file.read()).decode("utf-8", errors="replace").lstrip("\ufeff")
+    rows = [r for r in csv.reader(io.StringIO(content)) if any(c.strip() for c in r)]
+    if len(rows) < 2:
+        raise HTTPException(status_code=400, detail="CSV must include a header row and at least one payment row")
+
+    headers = rows[0]
+    col_payee = pick_column(headers, ["payee", "beneficiary", "vendor", "name"])
+    col_pacc = pick_column(headers, ["payee_account", "payee acc", "beneficiary_account", "account", "upi"])
+    col_ifsc = pick_column(headers, ["ifsc"])
+    col_from = pick_column(headers, ["from_account", "from bank", "source_account", "from"])
+    col_amt = pick_column(headers, ["amount", "amt"])
+    col_mode = pick_column(headers, ["mode", "payment_mode", "type"])
+    col_rem = pick_column(headers, ["remarks", "purpose", "note", "description"])
+
+    if col_payee < 0 or col_amt < 0:
+        raise HTTPException(status_code=400, detail="CSV must have Payee and Amount columns")
+
+    conn = get_conn()
+    count = conn.execute("SELECT COUNT(*) FROM payment_requests").fetchone()[0]
+    today = datetime.now().strftime("%d/%m/%Y")
+    created = 0
+
+    for r in rows[1:]:
+        payee = r[col_payee].strip() if col_payee < len(r) else ""
+        amt = parse_amount(r[col_amt]) if col_amt < len(r) else 0.0
+        if not payee or amt <= 0:
+            continue
+        count += 1
+        req_id = f"REQ-{100 + count}"
+        p_acc = r[col_pacc].strip() if (0 <= col_pacc < len(r)) else ""
+        ifsc = r[col_ifsc].strip().upper() if (0 <= col_ifsc < len(r)) else ""
+        from_acc = r[col_from].strip() if (0 <= col_from < len(r) and r[col_from].strip()) else "HDFC Bank (XX7790)"
+        mode = r[col_mode].strip().upper() if (0 <= col_mode < len(r) and r[col_mode].strip()) else "NEFT"
+        remarks = r[col_rem].strip() if (0 <= col_rem < len(r) and r[col_rem].strip()) else "Bulk Payment"
+
+        conn.execute(
+            """INSERT INTO payment_requests
+               (req_id, date, payee, payee_account, ifsc, from_account, amount, mode, remarks, status, tx_id, created_by)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_VALIDATION', '', ?)""",
+            (req_id, today, payee, p_acc, ifsc, from_acc, amt, mode, remarks, user["username"]),
+        )
+        created += 1
+
+    conn.commit()
+    conn.close()
+    return {"created": created}
+
+
+@app.post("/api/requests/validate-all")
+def validate_all_requests(user: dict = Depends(require_role({"VALIDATOR"}))):
+    conn = get_conn()
+    cur = conn.execute(
+        "UPDATE payment_requests SET status = 'VALIDATED', validated_by = ? WHERE status = 'PENDING_VALIDATION'",
+        (user["username"],),
+    )
+    updated = cur.rowcount
+    conn.commit()
+    conn.close()
+    return {"approved": updated}
+
+
 @app.post("/api/requests/{req_id}/validate")
 def validate_request(req_id: str, payload: ValidatePayload, user: dict = Depends(require_role({"VALIDATOR"}))):
     conn = get_conn()

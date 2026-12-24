@@ -166,6 +166,9 @@
           <span id="roleHelpText">Create a new payment request as Request Maker.</span>
         </div>
         <div class="role-pills" id="roleActions">
+          <button id="btnApproveAll" class="btn btn-success" type="button" hidden>
+            Approve All Pending
+          </button>
           <button id="btnExportBulk" class="btn btn-success" type="button" hidden>
             Download Bank Bulk File (Validated)
           </button>
@@ -198,7 +201,18 @@
 
       <!-- Request Maker Form (shown for Maker role) -->
       <section class="form-card" id="makerFormCard">
-        <h2>New Payment Request (Person 1: Request Maker)</h2>
+        <div class="table-header" style="padding:0 0 12px;margin-bottom:12px;">
+          <h2 style="margin:0;">New Payment Request (Person 1: Request Maker)</h2>
+          <div class="action-group">
+            <button id="btnDownloadBulkTemplate" type="button" class="btn btn-secondary btn-sm">
+              Download Sample CSV
+            </button>
+            <label class="btn btn-outline btn-sm" style="cursor:pointer;">
+              <span>+ Bulk Upload Requests (CSV)</span>
+              <input id="bulkReqCsvInput" type="file" accept=".csv,text/csv" hidden />
+            </label>
+          </div>
+        </div>
         <form id="paymentRequestForm" class="maker-form">
           <div class="filter-group">
             <label for="reqPayee">Payee / Vendor Name</label>
