@@ -640,8 +640,12 @@ el.bulkReqCsvInput.addEventListener("change", async (e) => {
 });
 
 el.btnApproveAll.addEventListener("click", async () => {
-  await apiFetch("/api/requests/validate-all", { method: "POST" });
-  await syncAllData();
+  try {
+    await apiFetch("/api/requests/validate-all", { method: "POST" });
+    await syncAllData();
+  } catch (err) {
+    alert(err.message || "Could not approve requests");
+  }
 });
 
 el.paymentRequestForm.addEventListener("submit", async (e) => {
