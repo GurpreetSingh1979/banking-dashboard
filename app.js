@@ -354,12 +354,20 @@ function renderWorkflow() {
 
   el.roleHelpText.textContent = ROLE_DESCRIPTIONS[role] || "Sign in to act on payment requests.";
   el.makerFormCard.hidden = role !== "MAKER";
-  el.btnApproveSelected.hidden = role !== "VALIDATOR" || pendingVal === 0;
-  el.btnRejectSelected.hidden = role !== "VALIDATOR" || pendingVal === 0;
-  el.btnApproveAll.hidden = role !== "VALIDATOR" || pendingVal === 0;
-  el.btnPaySelected.hidden = role !== "PAYER" || readyPay === 0;
-  el.btnPayAll.hidden = role !== "PAYER" || readyPay === 0;
-  el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR") || readyPay === 0;
+  el.btnApproveSelected.hidden = role !== "VALIDATOR";
+  el.btnRejectSelected.hidden = role !== "VALIDATOR";
+  el.btnApproveAll.hidden = role !== "VALIDATOR";
+  el.btnApproveSelected.disabled = pendingVal === 0;
+  el.btnRejectSelected.disabled = pendingVal === 0;
+  el.btnApproveAll.disabled = pendingVal === 0;
+
+  el.btnPaySelected.hidden = role !== "PAYER";
+  el.btnPayAll.hidden = role !== "PAYER";
+  el.btnPaySelected.disabled = readyPay === 0;
+  el.btnPayAll.disabled = readyPay === 0;
+
+  el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR");
+  el.btnExportBulk.disabled = readyPay === 0;
   if (el.wfSelectAll) el.wfSelectAll.checked = false;
   el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
 
