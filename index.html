@@ -166,10 +166,22 @@
           <span id="roleHelpText">Create a new payment request as Request Maker.</span>
         </div>
         <div class="role-pills" id="roleActions">
+          <button id="btnApproveSelected" class="btn btn-primary" type="button" hidden>
+            Approve Selected
+          </button>
+          <button id="btnRejectSelected" class="btn btn-secondary" type="button" hidden>
+            Reject Selected
+          </button>
           <button id="btnApproveAll" class="btn btn-success" type="button" hidden>
             Approve All Pending
           </button>
-          <button id="btnExportBulk" class="btn btn-success" type="button" hidden>
+          <button id="btnPaySelected" class="btn btn-primary" type="button" hidden>
+            Bulk Pay Selected
+          </button>
+          <button id="btnPayAll" class="btn btn-success" type="button" hidden>
+            Pay All Validated
+          </button>
+          <button id="btnExportBulk" class="btn btn-outline" type="button" hidden>
             Download Bank Bulk File (Validated)
           </button>
         </div>
@@ -268,6 +280,7 @@
           <table>
             <thead>
               <tr>
+                <th style="width:34px;"><input id="wfSelectAll" type="checkbox" title="Select all" /></th>
                 <th>Req ID</th>
                 <th>Date</th>
                 <th>Payee &amp; Remarks</th>

@@ -628,6 +628,16 @@ async def bulk_upload_requests(file: UploadFile = File(...), user: dict = Depend
     return {"created": created}
 
 
+class BulkValidatePayload(BaseModel):
+    req_ids: list[str]
+    decision: str = "APPROVE"
+
+
+class BulkPayPayload(BaseModel):
+    req_ids: list[str] = []
+    tx_id: str
+
+
 @app.post("/api/requests/validate-all")
 def validate_all_requests(user: dict = Depends(require_role({"VALIDATOR"}))):
     conn = get_conn()
@@ -639,6 +649,67 @@ def validate_all_requests(user: dict = Depends(require_role({"VALIDATOR"}))):
     conn.commit()
     conn.close()
     return {"approved": updated}
+
+
+@app.post("/api/requests/bulk-validate")
+def bulk_validate_requests(payload: BulkValidatePayload, user: dict = Depends(require_role({"VALIDATOR"}))):
+    if not payload.req_ids:
+        raise HTTPException(status_code=400, detail="Select at least one pending request")
+    new_status = "VALIDATED" if payload.decision.upper() == "APPROVE" else "REJECTED"
+    conn = get_conn()
+    updated = 0
+    for req_id in payload.req_ids:
+        cur = conn.execute(
+            "UPDATE payment_requests SET status = ?, validated_by = ? WHERE req_id = ? AND status = 'PENDING_VALIDATION'",
+            (new_status, user["username"], req_id),
+        )
+        updated += cur.rowcount
+    conn.commit()
+    conn.close()
+    return {"updated": updated, "status": new_status}
+
+
+@app.post("/api/requests/bulk-pay")
+def bulk_pay_requests(payload: BulkPayPayload, user: dict = Depends(require_role({"PAYER"}))):
+    base_utr = payload.tx_id.strip()
+    if not base_utr:
+        raise HTTPException(status_code=400, detail="Batch Transaction ID / UTR is required")
+    conn = get_conn()
+    if payload.req_ids:
+        placeholders = ",".join("?" for _ in payload.req_ids)
+        rows = conn.execute(
+            f"SELECT * FROM payment_requests WHERE status = 'VALIDATED' AND req_id IN ({placeholders}) ORDER BY rowid ASC",
+            payload.req_ids,
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM payment_requests WHERE status = 'VALIDATED' ORDER BY rowid ASC"
+        ).fetchall()
+
+    if not rows:
+        conn.close()
+        raise HTTPException(status_code=400, detail="No validated requests found to pay")
+
+    paid_count = 0
+    for idx, req in enumerate(rows, start=1):
+        utr = base_utr if len(rows) == 1 else f"{base_utr}-{idx}"
+        conn.execute(
+            "UPDATE payment_requests SET status = 'PAID', tx_id = ?, paid_by = ? WHERE req_id = ?",
+            (utr, user["username"], req["req_id"]),
+        )
+        bank_part, _, acc_part = req["from_account"].partition(" (")
+        account = acc_part.rstrip(")") if acc_part else "XX0000"
+        conn.execute(
+            """INSERT OR REPLACE INTO transactions
+               (id, date, bank, account, narration, type, amount, tx_id, balance, source, email_matched)
+               VALUES (?, ?, ?, ?, ?, 'DEBIT', ?, ?, NULL, 'CSV', 0)""",
+            (f"PAID-{req['req_id']}-{utr}", req["date"], bank_part or "Bank", account, f"{req['mode']} TO {req['payee'].upper()} - {req['remarks']}", req["amount"], utr),
+        )
+        paid_count += 1
+
+    conn.commit()
+    conn.close()
+    return {"paid": paid_count, "base_utr": base_utr}
 
 
 @app.post("/api/requests/{req_id}/validate")

@@ -81,8 +81,13 @@ const el = {
   summaryView: document.getElementById("summaryView"),
   approvalsView: document.getElementById("approvalsView"),
   roleHelpText: document.getElementById("roleHelpText"),
+  btnApproveSelected: document.getElementById("btnApproveSelected"),
+  btnRejectSelected: document.getElementById("btnRejectSelected"),
   btnApproveAll: document.getElementById("btnApproveAll"),
+  btnPaySelected: document.getElementById("btnPaySelected"),
+  btnPayAll: document.getElementById("btnPayAll"),
   btnExportBulk: document.getElementById("btnExportBulk"),
+  wfSelectAll: document.getElementById("wfSelectAll"),
   makerFormCard: document.getElementById("makerFormCard"),
   btnDownloadBulkTemplate: document.getElementById("btnDownloadBulkTemplate"),
   bulkReqCsvInput: document.getElementById("bulkReqCsvInput"),
@@ -349,14 +354,19 @@ function renderWorkflow() {
 
   el.roleHelpText.textContent = ROLE_DESCRIPTIONS[role] || "Sign in to act on payment requests.";
   el.makerFormCard.hidden = role !== "MAKER";
+  el.btnApproveSelected.hidden = role !== "VALIDATOR" || pendingVal === 0;
+  el.btnRejectSelected.hidden = role !== "VALIDATOR" || pendingVal === 0;
   el.btnApproveAll.hidden = role !== "VALIDATOR" || pendingVal === 0;
+  el.btnPaySelected.hidden = role !== "PAYER" || readyPay === 0;
+  el.btnPayAll.hidden = role !== "PAYER" || readyPay === 0;
   el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR") || readyPay === 0;
+  if (el.wfSelectAll) el.wfSelectAll.checked = false;
   el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
 
   if (reqs.length === 0) {
     el.wfTableBody.innerHTML = `
       <tr class="empty-row">
-        <td colspan="8">
+        <td colspan="9">
           <div class="empty-state">
             <p><strong>No payment requests yet.</strong></p>
             <p>Sign in as <strong>maker1</strong> to submit a request or click <strong>Load Demo Data</strong>.</p>
@@ -372,6 +382,12 @@ function renderWorkflow() {
       if (r.status === "VALIDATED") statusBadge = `<span class="badge badge-info">Validated (Ready to Pay)</span>`;
       else if (r.status === "PAID") statusBadge = `<span class="badge badge-matched">Paid</span>`;
       else if (r.status === "REJECTED") statusBadge = `<span class="badge badge-debit">Rejected</span>`;
+
+      const canSelect = (role === "VALIDATOR" && r.status === "PENDING_VALIDATION") ||
+                        (role === "PAYER" && r.status === "VALIDATED");
+      const checkHtml = canSelect
+        ? `<input type="checkbox" class="wf-check" value="${escapeHtml(r.req_id)}" />`
+        : "";
 
       let actionHtml = `<span style="color:var(--text-muted);font-size:0.8rem;">—</span>`;
       if (role === "VALIDATOR" && r.status === "PENDING_VALIDATION") {
@@ -395,6 +411,7 @@ function renderWorkflow() {
       const accInfo = r.payee_account ? ` • Acc: ${escapeHtml(r.payee_account)} ${escapeHtml(r.ifsc || "")}` : "";
       return `
         <tr>
+          <td>${checkHtml}</td>
           <td><strong>${escapeHtml(r.req_id)}</strong></td>
           <td>${escapeHtml(r.date)}</td>
           <td class="narration-main">
@@ -639,6 +656,34 @@ el.bulkReqCsvInput.addEventListener("change", async (e) => {
   await syncAllData();
 });
 
+function getSelectedReqIds() {
+  return [...document.querySelectorAll(".wf-check:checked")].map((c) => c.value);
+}
+
+if (el.wfSelectAll) {
+  el.wfSelectAll.addEventListener("change", (e) => {
+    document.querySelectorAll(".wf-check").forEach((c) => { c.checked = e.target.checked; });
+  });
+}
+
+async function runBulkValidate(decision) {
+  const ids = getSelectedReqIds();
+  if (!ids.length) { alert("Please select at least one pending request."); return; }
+  try {
+    await apiFetch("/api/requests/bulk-validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ req_ids: ids, decision }),
+    });
+    await syncAllData();
+  } catch (err) {
+    alert(err.message || "Bulk validation failed");
+  }
+}
+
+el.btnApproveSelected.addEventListener("click", () => runBulkValidate("APPROVE"));
+el.btnRejectSelected.addEventListener("click", () => runBulkValidate("REJECT"));
+
 el.btnApproveAll.addEventListener("click", async () => {
   try {
     await apiFetch("/api/requests/validate-all", { method: "POST" });
@@ -647,6 +692,31 @@ el.btnApproveAll.addEventListener("click", async () => {
     alert(err.message || "Could not approve requests");
   }
 });
+
+async function runBulkPay(ids) {
+  const defaultUtr = `BATCH${Date.now().toString().slice(-6)}`;
+  const countLabel = ids.length ? `${ids.length} selected request(s)` : "ALL validated requests";
+  const utr = window.prompt(`Enter Batch Reference / UTR prefix for ${countLabel}:`, defaultUtr);
+  if (!utr || !utr.trim()) return;
+  try {
+    await apiFetch("/api/requests/bulk-pay", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ req_ids: ids, tx_id: utr.trim() }),
+    });
+    await syncAllData();
+  } catch (err) {
+    alert(err.message || "Bulk payment failed");
+  }
+}
+
+el.btnPaySelected.addEventListener("click", () => {
+  const ids = getSelectedReqIds();
+  if (!ids.length) { alert("Please select at least one validated request."); return; }
+  runBulkPay(ids);
+});
+
+el.btnPayAll.addEventListener("click", () => runBulkPay([]));
 
 el.paymentRequestForm.addEventListener("submit", async (e) => {
   e.preventDefault();
