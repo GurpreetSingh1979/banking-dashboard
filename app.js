@@ -330,7 +330,7 @@ function renderTable(filtered) {
 }
 
 const ROLE_DESCRIPTIONS = {
-  MAKER: "Person 1 (Request Maker): Create and submit new payment requests.",
+  MAKER: "Person 1 (Request Maker): Create or bulk-upload payment requests. Log in as validator1 to approve.",
   VALIDATOR: "Person 2 (Validator): Review pending requests and Approve or Reject them.",
   PAYER: "Person 3 (Payment Maker): Download Bank Bulk File for NetBanking & record UTRs.",
 };
@@ -368,7 +368,10 @@ function renderWorkflow() {
 
   el.btnExportBulk.hidden = !(role === "PAYER" || role === "VALIDATOR");
   el.btnExportBulk.disabled = readyPay === 0;
-  if (el.wfSelectAll) el.wfSelectAll.checked = false;
+  if (el.wfSelectAll) {
+    el.wfSelectAll.checked = false;
+    el.wfSelectAll.hidden = !(role === "VALIDATOR" || role === "PAYER");
+  }
   el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
 
   if (reqs.length === 0) {
