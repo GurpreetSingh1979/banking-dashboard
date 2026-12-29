@@ -390,6 +390,7 @@ function renderWorkflow() {
               <div style="font-size:0.78rem;color:var(--text-muted);">By ${escapeHtml(b.uploaded_by)} &bull; ${escapeHtml(b.uploaded_at)} &bull; ${b.row_count} rows &bull; ${formatINR(b.total_amount)}</div>
             </div>
             <button type="button" class="btn btn-outline btn-sm" data-download-batch="${b.id}" data-filename="${escapeHtml(b.filename)}">Download CSV</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-delete-batch="${b.id}" title="Remove CSV from list">Remove</button>
           </div>`
       )
       .join("");
@@ -691,6 +692,14 @@ el.bulkReqCsvInput.addEventListener("change", async (e) => {
 
 if (el.bulkUploadsList) {
   el.bulkUploadsList.addEventListener("click", async (e) => {
+    const delBtn = e.target.closest("[data-delete-batch]");
+    if (delBtn) {
+      const batchId = delBtn.dataset.deleteBatch;
+      if (!window.confirm("Remove this uploaded CSV file from the list?")) return;
+      await apiFetch(`/api/requests/bulk-uploads/${batchId}`, { method: "DELETE" });
+      await syncAllData();
+      return;
+    }
     const btn = e.target.closest("[data-download-batch]");
     if (!btn) return;
     const batchId = btn.dataset.downloadBatch;

@@ -669,6 +669,17 @@ def download_bulk_upload(batch_id: int, user: dict = Depends(get_current_user)):
     )
 
 
+@app.delete("/api/requests/bulk-uploads/{batch_id}")
+def delete_bulk_upload(batch_id: int, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    cur = conn.execute("DELETE FROM bulk_upload_batches WHERE id = ?", (batch_id,))
+    conn.commit()
+    conn.close()
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="Uploaded CSV batch not found")
+    return {"ok": True}
+
+
 class BulkValidatePayload(BaseModel):
     req_ids: list[str]
     decision: str = "APPROVE"
