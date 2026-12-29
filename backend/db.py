@@ -111,6 +111,18 @@ def init_db() -> None:
     """)
 
     cur.execute("""
+        CREATE TABLE IF NOT EXISTS bulk_upload_batches (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            filename TEXT NOT NULL,
+            uploaded_by TEXT NOT NULL,
+            uploaded_at TEXT NOT NULL,
+            row_count INTEGER NOT NULL,
+            total_amount REAL NOT NULL,
+            csv_content TEXT NOT NULL
+        )
+    """)
+
+    cur.execute("""
         CREATE TABLE IF NOT EXISTS email_sync_config (
             id INTEGER PRIMARY KEY CHECK (id = 1),
             imap_host TEXT DEFAULT '',

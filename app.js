@@ -7,6 +7,7 @@ const state = {
   user: JSON.parse(localStorage.getItem("bank_dash_user") || "null"),
   transactions: [],
   paymentRequests: [],
+  bulkUploads: [],
   activeTab: "SUMMARY",
   filters: {
     search: "",
@@ -89,6 +90,8 @@ const el = {
   btnExportBulk: document.getElementById("btnExportBulk"),
   wfSelectAll: document.getElementById("wfSelectAll"),
   makerFormCard: document.getElementById("makerFormCard"),
+  bulkUploadsCard: document.getElementById("bulkUploadsCard"),
+  bulkUploadsList: document.getElementById("bulkUploadsList"),
   btnDownloadBulkTemplate: document.getElementById("btnDownloadBulkTemplate"),
   bulkReqCsvInput: document.getElementById("bulkReqCsvInput"),
   paymentRequestForm: document.getElementById("paymentRequestForm"),
@@ -168,18 +171,21 @@ function logoutUser() {
   localStorage.removeItem("bank_dash_user");
   state.transactions = [];
   state.paymentRequests = [];
+  state.bulkUploads = [];
   render();
   showLoginModal();
 }
 
 async function syncAllData() {
   if (!state.token) return;
-  const [txRes, reqRes] = await Promise.all([
+  const [txRes, reqRes, batchRes] = await Promise.all([
     apiFetch("/api/transactions"),
     apiFetch("/api/requests"),
+    apiFetch("/api/requests/bulk-uploads"),
   ]);
   state.transactions = await txRes.json();
   state.paymentRequests = await reqRes.json();
+  state.bulkUploads = await batchRes.json();
   render();
 }
 
@@ -371,6 +377,22 @@ function renderWorkflow() {
   if (el.wfSelectAll) {
     el.wfSelectAll.checked = false;
     el.wfSelectAll.hidden = !(role === "VALIDATOR" || role === "PAYER");
+  }
+  if (el.bulkUploadsCard && el.bulkUploadsList) {
+    const batches = state.bulkUploads || [];
+    el.bulkUploadsCard.hidden = batches.length === 0;
+    el.bulkUploadsList.innerHTML = batches
+      .map(
+        (b) => `
+          <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt, #f8fafc);">
+            <div>
+              <div style="font-weight:600;font-size:0.9rem;">${escapeHtml(b.filename)}</div>
+              <div style="font-size:0.78rem;color:var(--text-muted);">By ${escapeHtml(b.uploaded_by)} &bull; ${escapeHtml(b.uploaded_at)} &bull; ${b.row_count} rows &bull; ${formatINR(b.total_amount)}</div>
+            </div>
+            <button type="button" class="btn btn-outline btn-sm" data-download-batch="${b.id}" data-filename="${escapeHtml(b.filename)}">Download CSV</button>
+          </div>`
+      )
+      .join("");
   }
   el.wfTableCount.textContent = `${reqs.length} payment request${reqs.length === 1 ? "" : "s"}`;
 
@@ -666,6 +688,23 @@ el.bulkReqCsvInput.addEventListener("change", async (e) => {
   await apiFetch("/api/requests/bulk-upload", { method: "POST", body: formData });
   await syncAllData();
 });
+
+if (el.bulkUploadsList) {
+  el.bulkUploadsList.addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-download-batch]");
+    if (!btn) return;
+    const batchId = btn.dataset.downloadBatch;
+    const filename = btn.dataset.filename || `bulk_upload_${batchId}.csv`;
+    const res = await apiFetch(`/api/requests/bulk-uploads/${batchId}/download`);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+}
 
 function getSelectedReqIds() {
   return [...document.querySelectorAll(".wf-check:checked")].map((c) => c.value);

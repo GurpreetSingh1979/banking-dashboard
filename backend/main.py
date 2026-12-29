@@ -527,6 +527,7 @@ def clear_all(user: dict = Depends(get_current_user)):
     conn.execute("DELETE FROM transactions")
     conn.execute("DELETE FROM email_alerts")
     conn.execute("DELETE FROM payment_requests")
+    conn.execute("DELETE FROM bulk_upload_batches")
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -601,6 +602,7 @@ async def bulk_upload_requests(file: UploadFile = File(...), user: dict = Depend
     count = conn.execute("SELECT COUNT(*) FROM payment_requests").fetchone()[0]
     today = datetime.now().strftime("%d/%m/%Y")
     created = 0
+    total_amount = 0.0
 
     for r in rows[1:]:
         payee = r[col_payee].strip() if col_payee < len(r) else ""
@@ -608,6 +610,7 @@ async def bulk_upload_requests(file: UploadFile = File(...), user: dict = Depend
         if not payee or amt <= 0:
             continue
         count += 1
+        total_amount += amt
         req_id = f"REQ-{100 + count}"
         p_acc = r[col_pacc].strip() if (0 <= col_pacc < len(r)) else ""
         ifsc = r[col_ifsc].strip().upper() if (0 <= col_ifsc < len(r)) else ""
@@ -623,9 +626,47 @@ async def bulk_upload_requests(file: UploadFile = File(...), user: dict = Depend
         )
         created += 1
 
+    safe_name = (file.filename or "bulk_upload.csv").strip() or "bulk_upload.csv"
+    if created > 0:
+        conn.execute(
+            """INSERT INTO bulk_upload_batches (filename, uploaded_by, uploaded_at, row_count, total_amount, csv_content)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (safe_name, user["username"], datetime.now().strftime("%d/%m/%Y %H:%M"), created, total_amount, content),
+        )
+
     conn.commit()
     conn.close()
-    return {"created": created}
+    return {"created": created, "total_amount": total_amount, "filename": safe_name}
+
+
+@app.get("/api/requests/bulk-uploads")
+def list_bulk_uploads(user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            "SELECT id, filename, uploaded_by, uploaded_at, row_count, total_amount FROM bulk_upload_batches ORDER BY id DESC"
+        ).fetchall()
+    ]
+    conn.close()
+    return rows
+
+
+@app.get("/api/requests/bulk-uploads/{batch_id}/download")
+def download_bulk_upload(batch_id: int, user: dict = Depends(get_current_user)):
+    conn = get_conn()
+    row = conn.execute(
+        "SELECT filename, csv_content FROM bulk_upload_batches WHERE id = ?", (batch_id,)
+    ).fetchone()
+    conn.close()
+    if not row:
+        raise HTTPException(status_code=404, detail="Uploaded CSV batch not found")
+    safe_filename = row["filename"].replace('"', "")
+    return Response(
+        content=row["csv_content"],
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe_filename}"'},
+    )
 
 
 class BulkValidatePayload(BaseModel):
